@@ -6,14 +6,15 @@ import VigilIdentifiers
 /// The Window scene shown for both first-run onboarding and the
 /// reopenable "Setup…" flow.
 struct OnboardingWindow: View {
-    @ObservedObject var model: OnboardingModel
-    @ObservedObject var coordinator: AppCoordinator
+    let model: OnboardingModel
+    let coordinator: AppCoordinator
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         VStack(spacing: 0) {
-            OnboardingHeader(step: model.currentStep, mode: model.mode)
+            OnboardingHeader(step: model.currentStep)
             Divider()
-            OnboardingContent(model: model, coordinator: coordinator)
+            OnboardingContent(step: model.currentStep, coordinator: coordinator)
                 .padding(28)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
@@ -22,51 +23,26 @@ struct OnboardingWindow: View {
         .frame(width: 560, height: 460)
         .fixedSize()
         .onAppear {
-            // Status-bar accessory apps don't get a proper activation when
-            // they open a Window — flip the policy briefly so the window
-            // surfaces above other apps and gets a menu bar.
+            // Status-bar accessory apps don't surface windows cleanly without
+            // temporarily adopting `.regular` activation policy.
             NSApp.setActivationPolicy(.regular)
             NSApp.activate(ignoringOtherApps: true)
             Task { await coordinator.permissions.refresh(loginItemController: coordinator.loginItem) }
         }
-        .onChange(of: model.shouldShowWindow) { show in
-            // Any code path that flips `shouldShowWindow` to false (Done,
-            // Close, or some future programmatic dismiss) tears down the
-            // window through this observer. Single source of truth.
-            // `dismissWindow(id:)` is macOS 14+; this AppKit fallback works
-            // back to Vigil's macOS-13 minimum.
+        .onChange(of: model.shouldShowWindow) { _, show in
             if !show {
-                Self.closeOnboardingWindows()
+                dismissWindow(id: OnboardingWindowID)
             }
         }
         .onDisappear {
-            // Drop back to accessory so we don't show in the Dock or
-            // App Switcher when only the menu-bar extra is left.
             NSApp.setActivationPolicy(.accessory)
-            // Mirror the flag in case the user closed via the red
-            // traffic-light (not via Done/Close), so the model state
-            // matches reality.
             model.didDismissWindow()
-        }
-    }
-
-    private static func closeOnboardingWindows() {
-        // SwiftUI gives the underlying NSWindow either a matching
-        // identifier OR a matching title (the value passed to
-        // `Window(_:id:)`). Match either to be safe across macOS releases.
-        for window in NSApp.windows {
-            let idMatches = window.identifier?.rawValue.contains(OnboardingWindowID) ?? false
-            let titleMatches = window.title == "Vigil Setup"
-            if idMatches || titleMatches {
-                window.close()
-            }
         }
     }
 }
 
 private struct OnboardingHeader: View {
     let step: OnboardingStep
-    let mode: OnboardingModel.Mode
 
     var body: some View {
         HStack(spacing: 12) {
@@ -74,6 +50,7 @@ private struct OnboardingHeader: View {
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(.tint)
                 .frame(width: 32)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.headerTitle)
                     .font(.system(size: 16, weight: .semibold))
@@ -99,25 +76,25 @@ private struct OnboardingHeader: View {
 }
 
 private struct OnboardingContent: View {
-    @ObservedObject var model: OnboardingModel
-    @ObservedObject var coordinator: AppCoordinator
+    let step: OnboardingStep
+    let coordinator: AppCoordinator
 
     var body: some View {
-        switch model.currentStep {
+        switch step {
         case .welcome:            ScreenWelcome()
-        case .moveToApplications: ScreenMoveToApplications(model: model, coordinator: coordinator)
-        case .approveAdmin:       ScreenApproveAdmin(model: model, coordinator: coordinator)
-        case .allowAutoUpdates:   ScreenAllowAutoUpdates(model: model, coordinator: coordinator)
-        case .notifications:      ScreenNotifications(model: model, coordinator: coordinator)
-        case .openAtLogin:        ScreenOpenAtLogin(model: model, coordinator: coordinator)
-        case .done:               ScreenDone(model: model)
+        case .moveToApplications: ScreenMoveToApplications(coordinator: coordinator)
+        case .approveAdmin:       ScreenApproveAdmin(coordinator: coordinator)
+        case .allowAutoUpdates:   ScreenAllowAutoUpdates(coordinator: coordinator)
+        case .notifications:      ScreenNotifications(coordinator: coordinator)
+        case .openAtLogin:        ScreenOpenAtLogin(coordinator: coordinator)
+        case .done:               ScreenDone()
         }
     }
 }
 
 private struct OnboardingFooter: View {
-    @ObservedObject var model: OnboardingModel
-    @ObservedObject var coordinator: AppCoordinator
+    let model: OnboardingModel
+    let coordinator: AppCoordinator
 
     var body: some View {
         HStack(spacing: 8) {
@@ -128,13 +105,17 @@ private struct OnboardingFooter: View {
 
             Spacer()
 
+            let steps = Array(OnboardingStep.allCases.dropLast())
+            let currentIndex = (OnboardingStep.allCases.firstIndex(of: model.currentStep) ?? 0) + 1
             HStack(spacing: 6) {
-                ForEach(OnboardingStep.allCases.dropLast(), id: \.self) { step in
+                ForEach(steps, id: \.self) { step in
                     Circle()
                         .fill(step == model.currentStep ? Color.accentColor : Color.secondary.opacity(0.25))
                         .frame(width: 6, height: 6)
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Step \(currentIndex) of \(OnboardingStep.allCases.count)")
 
             Spacer()
 
@@ -164,16 +145,12 @@ private struct OnboardingFooter: View {
         .padding(.bottom, 18)
     }
 
-    /// The only step where Next is gated on user action is
-    /// `.moveToApplications` — that screen's primary action is the move,
-    /// and the relaunch is what advances the flow. If the user is already
-    /// in /Applications, Next enables.
     private var canAdvance: Bool {
         switch model.currentStep {
         case .moveToApplications:
-            return AppRelocator.isAlreadyInApplications
+            AppRelocator.isAlreadyInApplications
         default:
-            return true
+            true
         }
     }
 }

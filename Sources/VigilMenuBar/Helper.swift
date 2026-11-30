@@ -3,13 +3,15 @@ import Foundation
 import VigilCore
 import VigilIdentifiers
 
-/// Result of invoking the bundled `vigil` CLI from the menu app.
-struct HelperResult {
+/// Result of invoking an external executable from the menu app.
+struct HelperResult: Sendable {
     var status: Int32
     var output: String
 }
 
-/// Resolves and invokes the bundled `vigil` CLI as a subprocess.
+/// Resolves and invokes the bundled `vigil` CLI (or another system binary)
+/// off the cooperative thread pool so `Process.waitUntilExit()` never stalls
+/// Swift concurrency workers.
 enum Helper {
     static let approvedHelperFlag = "--approved-helper"
     static let adminPromptFlag = "--admin-prompt"
@@ -30,104 +32,94 @@ enum Helper {
     }
 
     static func run(_ arguments: [String]) async -> HelperResult {
-        await Task.detached {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executablePath)
-            process.arguments = arguments
+        await runExecutable(executablePath, arguments: arguments)
+    }
 
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
+    static func runExecutable(_ path: String, arguments: [String]) async -> HelperResult {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: path)
+                process.arguments = arguments
 
-            do {
-                try process.run()
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
-                let output = String(data: data, encoding: .utf8) ?? ""
-                return HelperResult(
-                    status: process.terminationStatus,
-                    output: output.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            } catch {
-                return HelperResult(status: 1, output: error.localizedDescription)
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                process.standardError = pipe
+
+                do {
+                    try process.run()
+                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                    process.waitUntilExit()
+                    let output = String(data: data, encoding: .utf8) ?? ""
+                    continuation.resume(returning: HelperResult(
+                        status: process.terminationStatus,
+                        output: output.trimmingCharacters(in: .whitespacesAndNewlines)
+                    ))
+                } catch {
+                    continuation.resume(returning: HelperResult(status: 1, output: error.localizedDescription))
+                }
             }
-        }.value
+        }
+    }
+
+    /// Runs a shell script with macOS administrator privileges via `NSAppleScript`
+    /// off the cooperative thread pool.
+    static func runPrivilegedShellScript(_ script: String, successMessage: String) async -> HelperResult {
+        let encoded = Data(script.utf8).base64EncodedString()
+        let command = "/bin/sh -c \(ShellQuoting.shellQuote("printf %s \(ShellQuoting.shellQuote(encoded)) | /usr/bin/base64 -D | /bin/sh"))"
+        let source = "do shell script \(ShellQuoting.appleScriptString(command)) with administrator privileges"
+
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var error: NSDictionary?
+                let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
+                if let error {
+                    let message = error[NSAppleScript.errorMessage] as? String ?? "\(error)"
+                    continuation.resume(returning: HelperResult(status: 1, output: message))
+                } else {
+                    continuation.resume(returning: HelperResult(
+                        status: 0,
+                        output: result?.stringValue ?? successMessage
+                    ))
+                }
+            }
+        }
     }
 }
 
-/// Installs and revokes the privileged helper / sudoers entry. The sudoers
-/// rule is narrow: only the verbs in `VigilIdentifiers.sudoersVerbs`, with
-/// the in-binary `pmset` allowlist as a second layer. Validated with
-/// `visudo -cf`.
+/// Installs and revokes the privileged helper / sudoers entry. Uses the shared
+/// `ShellQuoting.helperInstallScript` so CLI and menu app stay byte-identical.
 enum ApprovedHelperInstaller {
-    static let privilegedHelperPath = VigilIdentifiers.privilegedHelperPath
-
-    static var sudoersPath: String { VigilIdentifiers.sudoersPath }
-
     static func install(helperPath: String) async -> HelperResult {
-        await Task.detached {
-            runPrivileged(script: installScript(helperPath: helperPath), successMessage: "Approved helper: installed")
-        }.value
+        await Helper.runPrivilegedShellScript(
+            ShellQuoting.helperInstallScript(sourcePath: helperPath),
+            successMessage: "Approved helper: installed"
+        )
     }
 
     static func revoke() async -> HelperResult {
-        await Task.detached {
-            runPrivileged(script: revokeScript(), successMessage: "Approved helper: removed")
-        }.value
-    }
-
-    private static func installScript(helperPath: String) -> String {
-        let sudoersLine = VigilIdentifiers.sudoersLine(for: NSUserName())
-        return """
+        let script = """
         set -e
-        install -d -o root -g wheel -m 755 /Library/PrivilegedHelperTools
-        install -o root -g wheel -m 755 \(shellQuote(helperPath)) \(shellQuote(privilegedHelperPath))
-        umask 022
-        printf '%s\\n' \(shellQuote(sudoersLine)) > \(shellQuote(sudoersPath))
-        chown root:wheel \(shellQuote(sudoersPath))
-        chmod 0440 \(shellQuote(sudoersPath))
-        /usr/sbin/visudo -cf \(shellQuote(sudoersPath))
+        rm -f \(ShellQuoting.shellQuote(VigilIdentifiers.privilegedHelperPath)) \(ShellQuoting.shellQuote(VigilIdentifiers.sudoersPath))
         """
-    }
-
-    private static func revokeScript() -> String {
-        """
-        set -e
-        rm -f \(shellQuote(privilegedHelperPath)) \(shellQuote(sudoersPath))
-        """
-    }
-
-    private static func runPrivileged(script: String, successMessage: String) -> HelperResult {
-        let encoded = Data(script.utf8).base64EncodedString()
-        let command = "/bin/sh -c \(shellQuote("printf %s \(shellQuote(encoded)) | /usr/bin/base64 -D | /bin/sh"))"
-        let source = "do shell script \(appleScriptString(command)) with administrator privileges"
-
-        var error: NSDictionary?
-        let result = NSAppleScript(source: source)?.executeAndReturnError(&error)
-        if let error {
-            let message = error[NSAppleScript.errorMessage] as? String ?? "\(error)"
-            return HelperResult(status: 1, output: message)
-        }
-
-        return HelperResult(status: 0, output: result?.stringValue ?? successMessage)
-    }
-
-    private static func shellQuote(_ value: String) -> String {
-        "'\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
-    }
-
-    private static func appleScriptString(_ value: String) -> String {
-        "\"\(value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\""
+        return await Helper.runPrivilegedShellScript(
+            script,
+            successMessage: "Approved helper: removed"
+        )
     }
 }
 
-/// Gatekeeper Path Randomization (App Translocation) sandboxes apps launched
-/// from `~/Downloads`, `~/Desktop`, etc. into a randomised read-only path.
-/// The LaunchAgent plists Vigil installs would point at that ephemeral path
-/// and break the moment the user moves Vigil.app to /Applications.
+/// Bundle location & Gatekeeper App Translocation checks shared across the menu app.
 enum AppLocation {
+    static let applicationsURL = URL(fileURLWithPath: "/Applications/Vigil.app")
+
     static var isTranslocated: Bool {
-        Bundle.main.bundlePath.contains("/AppTranslocation/")
+        VigilIdentifiers.isTranslocated
+    }
+
+    static var isInstalledInApplications: Bool {
+        !isTranslocated
+            && Bundle.main.bundleURL.standardizedFileURL.path == applicationsURL.standardizedFileURL.path
     }
 
     static var translocationMessage: String {

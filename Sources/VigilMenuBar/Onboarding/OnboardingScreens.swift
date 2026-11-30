@@ -1,25 +1,31 @@
 import AppKit
-import ServiceManagement
 import SwiftUI
-import UserNotifications
 import VigilCore
 import VigilIdentifiers
 
 // MARK: - Reusable row pieces
 
-/// Renders a check / cross / dash status row used inside every screen.
 struct PermissionRow: View {
     let title: String
     let detail: String
     let state: PermissionState.Value
     let actionLabel: String?
+    let actionDisabled: Bool
     let action: (() -> Void)?
 
-    init(title: String, detail: String, state: PermissionState.Value, actionLabel: String? = nil, action: (() -> Void)? = nil) {
+    init(
+        title: String,
+        detail: String,
+        state: PermissionState.Value,
+        actionLabel: String? = nil,
+        actionDisabled: Bool = false,
+        action: (() -> Void)? = nil
+    ) {
         self.title = title
         self.detail = detail
         self.state = state
         self.actionLabel = actionLabel
+        self.actionDisabled = actionDisabled
         self.action = action
     }
 
@@ -29,6 +35,7 @@ struct PermissionRow: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(iconColor)
                 .frame(width: 22)
+                .accessibilityLabel(state.accessibilityLabel)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13, weight: .semibold))
                 Text(detail)
@@ -39,6 +46,7 @@ struct PermissionRow: View {
             Spacer(minLength: 8)
             if let actionLabel, let action {
                 Button(actionLabel, action: action)
+                    .disabled(actionDisabled)
             }
         }
         .padding(12)
@@ -47,19 +55,19 @@ struct PermissionRow: View {
 
     private var icon: String {
         switch state {
-        case .ok: "checkmark.circle.fill"
+        case .ok:              "checkmark.circle.fill"
         case .missingRequired: "xmark.circle.fill"
-        case .missingSkipped: "minus.circle.fill"
-        case .unknown: "questionmark.circle"
+        case .missingSkipped:  "minus.circle.fill"
+        case .unknown:         "questionmark.circle"
         }
     }
 
     private var iconColor: Color {
         switch state {
-        case .ok: .green
+        case .ok:              .green
         case .missingRequired: .orange
-        case .missingSkipped: .secondary
-        case .unknown: .secondary
+        case .missingSkipped:  .secondary
+        case .unknown:         .secondary
         }
     }
 }
@@ -73,24 +81,16 @@ struct ScreenWelcome: View {
                 .font(.system(size: 14, weight: .semibold))
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "eye.fill").frame(width: 22)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Caffeinate").font(.system(size: 13, weight: .semibold))
-                        Text("Stop the display and system from going to sleep on idle. Manual Sleep and lid close still work.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "laptopcomputer").frame(width: 22)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Lid-Awake").font(.system(size: 13, weight: .semibold))
-                        Text("Keep the Mac fully awake with the lid closed. Includes display + keyboard backlight dimming on close.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                modeRow(
+                    symbol: "eye.fill",
+                    title: "Caffeinate",
+                    description: "Stop the display and system from going to sleep on idle. Manual Sleep and lid close still work."
+                )
+                modeRow(
+                    symbol: "laptopcomputer",
+                    title: "Lid-Awake",
+                    description: "Keep the Mac fully awake with the lid closed. Includes display + keyboard backlight dimming on close."
+                )
             }
             .padding(12)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
@@ -103,13 +103,27 @@ struct ScreenWelcome: View {
             Spacer()
         }
     }
+
+    private func modeRow(symbol: String, title: String, description: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 }
 
 // MARK: - Screen: Move to /Applications
 
 struct ScreenMoveToApplications: View {
-    @ObservedObject var model: OnboardingModel
-    @ObservedObject var coordinator: AppCoordinator
+    let coordinator: AppCoordinator
     @State private var error: String?
     @State private var inProgress = false
     @State private var showReplaceConfirm = false
@@ -169,11 +183,11 @@ struct ScreenMoveToApplications: View {
 
     private var locationDetail: String {
         if AppRelocator.isAlreadyInApplications {
-            return "Running from /Applications/Vigil.app — looks good."
+            "Running from /Applications/Vigil.app — looks good."
         } else if VigilIdentifiers.isTranslocated {
-            return "Currently running from a quarantined location (Gatekeeper Path Randomization). Click below to move to /Applications and restart."
+            "Currently running from a quarantined location (Gatekeeper Path Randomization). Click below to move to /Applications and restart."
         } else {
-            return "Currently running from \(Bundle.main.bundlePath). Click below to move."
+            "Currently running from \(Bundle.main.bundlePath). Click below to move."
         }
     }
 
@@ -183,8 +197,6 @@ struct ScreenMoveToApplications: View {
         Task {
             do {
                 try await AppRelocator.moveAndRelaunch(replaceExisting: replaceExisting)
-                // If we get here without relaunching, the move was a no-op
-                // (already in place).
                 await coordinator.permissions.refresh(loginItemController: coordinator.loginItem)
             } catch let err as AppRelocator.RelocationError where err == .alreadyExists {
                 showReplaceConfirm = true
@@ -199,8 +211,7 @@ struct ScreenMoveToApplications: View {
 // MARK: - Screen: Approve admin
 
 struct ScreenApproveAdmin: View {
-    @ObservedObject var model: OnboardingModel
-    @ObservedObject var coordinator: AppCoordinator
+    let coordinator: AppCoordinator
 
     private var sudoersPreview: String {
         VigilIdentifiers.sudoersLine(for: NSUserName())
@@ -230,7 +241,8 @@ struct ScreenApproveAdmin: View {
                 title: "Sudoers approval",
                 detail: helperDetail,
                 state: coordinator.permissions.helperContract,
-                actionLabel: helperActionLabel,
+                actionLabel: coordinator.permissions.helperContract == .ok ? "Revoke" : "Approve",
+                actionDisabled: coordinator.isBusy,
                 action: helperAction
             )
 
@@ -254,10 +266,6 @@ struct ScreenApproveAdmin: View {
         }
     }
 
-    private var helperActionLabel: String {
-        coordinator.permissions.helperContract == .ok ? "Revoke" : "Approve"
-    }
-
     private func helperAction() {
         if coordinator.permissions.helperContract == .ok {
             coordinator.revokeApproval()
@@ -270,8 +278,7 @@ struct ScreenApproveAdmin: View {
 // MARK: - Screen: Allow auto-updates (App Management)
 
 struct ScreenAllowAutoUpdates: View {
-    @ObservedObject var model: OnboardingModel
-    @ObservedObject var coordinator: AppCoordinator
+    let coordinator: AppCoordinator
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -301,10 +308,10 @@ struct ScreenAllowAutoUpdates: View {
 
     private var appManagementDetail: String {
         switch coordinator.permissions.appManagement {
-        case .ok: "No recent permission failures from auto-update."
+        case .ok:              "No recent permission failures from auto-update."
         case .missingRequired: "Recent auto-update failed with a permission error. App Management may be denied."
-        case .missingSkipped: "Skipped earlier. Re-check from Settings at any time."
-        case .unknown: "No data yet — comes from the next auto-update result."
+        case .missingSkipped:  "Skipped earlier. Re-check from Settings at any time."
+        case .unknown:         "No data yet — comes from the next auto-update result."
         }
     }
 
@@ -318,8 +325,7 @@ struct ScreenAllowAutoUpdates: View {
 // MARK: - Screen: Notifications
 
 struct ScreenNotifications: View {
-    @ObservedObject var model: OnboardingModel
-    @ObservedObject var coordinator: AppCoordinator
+    let coordinator: AppCoordinator
     @State private var requesting = false
 
     var body: some View {
@@ -335,7 +341,8 @@ struct ScreenNotifications: View {
                 title: "Notifications",
                 detail: notificationsDetail,
                 state: coordinator.permissions.notifications,
-                actionLabel: notificationsActionLabel,
+                actionLabel: coordinator.permissions.notifications == .ok ? "Open Settings" : "Allow",
+                actionDisabled: requesting,
                 action: requestNotifications
             )
 
@@ -345,15 +352,11 @@ struct ScreenNotifications: View {
 
     private var notificationsDetail: String {
         switch coordinator.permissions.notifications {
-        case .ok: "Allowed. Enable per-feature notifications from the menu cards."
+        case .ok:              "Allowed. Enable per-feature notifications from the menu cards."
         case .missingRequired: "Not yet allowed."
-        case .missingSkipped: "Skipped. Toggle Notifications back on from Settings → Notifications → Vigil to re-enable."
-        case .unknown: "Checking…"
+        case .missingSkipped:  "Skipped. Toggle Notifications back on from Settings → Notifications → Vigil to re-enable."
+        case .unknown:         "Checking…"
         }
-    }
-
-    private var notificationsActionLabel: String {
-        coordinator.permissions.notifications == .ok ? "Open Settings" : "Allow"
     }
 
     private func requestNotifications() {
@@ -366,6 +369,7 @@ struct ScreenNotifications: View {
         requesting = true
         Task {
             _ = await ExpiryNotifier.requestAuthorizationIfNeeded()
+            coordinator.permissions.unmarkSkipped(.notifications)
             await coordinator.permissions.refresh(loginItemController: coordinator.loginItem)
             requesting = false
         }
@@ -375,8 +379,7 @@ struct ScreenNotifications: View {
 // MARK: - Screen: Open at Login
 
 struct ScreenOpenAtLogin: View {
-    @ObservedObject var model: OnboardingModel
-    @ObservedObject var coordinator: AppCoordinator
+    let coordinator: AppCoordinator
     @State private var error: String?
 
     var body: some View {
@@ -392,7 +395,7 @@ struct ScreenOpenAtLogin: View {
                 title: "Open Vigil at login",
                 detail: loginDetail,
                 state: coordinator.permissions.loginItem,
-                actionLabel: loginActionLabel,
+                actionLabel: coordinator.loginItem.isEnabled ? "Disable" : "Enable",
                 action: toggle
             )
 
@@ -419,22 +422,19 @@ struct ScreenOpenAtLogin: View {
         return coordinator.loginItem.statusDescription
     }
 
-    private var loginActionLabel: String {
-        coordinator.loginItem.isEnabled ? "Disable" : "Enable"
-    }
-
     private func toggle() {
         error = nil
         let result = coordinator.loginItem.setEnabled(!coordinator.loginItem.isEnabled)
         switch result {
         case .ok:
+            coordinator.permissions.unmarkSkipped(.openAtLogin)
             Task { await coordinator.permissions.refresh(loginItemController: coordinator.loginItem) }
         case .requiresMove:
             error = "Move Vigil.app to /Applications first."
         case .requiresApproval:
             coordinator.loginItem.openLoginItemsSettings()
         case .failed(let e):
-            error = "\(e.localizedDescription)"
+            error = e.localizedDescription
         }
     }
 }
@@ -442,39 +442,30 @@ struct ScreenOpenAtLogin: View {
 // MARK: - Screen: Done
 
 struct ScreenDone: View {
-    @ObservedObject var model: OnboardingModel
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Here's what to do from here.")
                 .font(.system(size: 14, weight: .semibold))
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "arrow.up.right.circle.fill")
-                        .foregroundStyle(.tint)
-                        .frame(width: 22)
-                    Text("Look up — Vigil lives in your menu bar. Click the icon to open the popover.")
-                }
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "eye.fill")
-                        .frame(width: 22)
-                    Text("Click Caffeinate to keep your Mac awake while you're at it.")
-                }
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "laptopcomputer")
-                        .frame(width: 22)
-                    Text("Click Lid-Awake to run a long job with the lid closed.")
-                }
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "gearshape")
-                        .frame(width: 22)
-                    Text("Open Setup again from the gear icon in the popover footer.")
-                }
+                tipRow(symbol: "arrow.up.right.circle.fill", tint: true, text: "Look up — Vigil lives in your menu bar. Click the icon to open the popover.")
+                tipRow(symbol: "eye.fill", text: "Click Caffeinate to keep your Mac awake while you're at it.")
+                tipRow(symbol: "laptopcomputer", text: "Click Lid-Awake to run a long job with the lid closed.")
+                tipRow(symbol: "gearshape", text: "Open Setup again from the gear icon in the popover footer.")
             }
             .padding(12)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
 
             Spacer()
+        }
+    }
+
+    private func tipRow(symbol: String, tint: Bool = false, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            Text(text)
         }
     }
 }

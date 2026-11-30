@@ -2,9 +2,8 @@ import SwiftUI
 
 @main
 struct VigilMenuBarApp: App {
-    @StateObject private var coordinator = AppCoordinator()
-    @StateObject private var updateController = UpdateController()
-    @Environment(\.openWindow) private var openWindow
+    @State private var coordinator = AppCoordinator()
+    @State private var updateController = UpdateController()
 
     var body: some Scene {
         MenuBarExtra {
@@ -16,14 +15,8 @@ struct VigilMenuBarApp: App {
                 hasPendingPermissions: coordinator.permissions.hasRequiredMissing
             )
             .background(
-                // Invisible host for the "open Setup when the model
-                // requests it" trigger. `.background` is the canonical
-                // place to attach behaviour to a `MenuBarExtra` label
-                // because the label is always in the scene graph from
-                // launch, so its `.onAppear` and `.onChange` fire even
-                // before the popover has ever been opened. Avoids the
-                // NotificationCenter-before-subscribers race that an
-                // `init`-time post would hit.
+                // Invisible host inside the always-present MenuBarExtra label
+                // so first-launch Setup auto-show works before the popover is opened.
                 SetupWindowOpener(model: coordinator.onboarding)
             )
         }
@@ -40,13 +33,8 @@ struct VigilMenuBarApp: App {
     }
 }
 
-/// Invisible view that observes `OnboardingModel.shouldShowWindow` and
-/// opens the Setup window via the SwiftUI environment when the model says
-/// so. Hosting it inside `MenuBarExtra.label.background` guarantees it
-/// exists in the scene graph from app launch (the menu-bar icon is always
-/// present), so first-launch auto-show works without timing tricks.
 private struct SetupWindowOpener: View {
-    @ObservedObject var model: OnboardingModel
+    let model: OnboardingModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -57,7 +45,7 @@ private struct SetupWindowOpener: View {
                     openWindow(id: OnboardingWindowID)
                 }
             }
-            .onChange(of: model.shouldShowWindow) { show in
+            .onChange(of: model.shouldShowWindow) { _, show in
                 if show {
                     openWindow(id: OnboardingWindowID)
                 }

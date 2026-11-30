@@ -1,15 +1,16 @@
-import Combine
 import Foundation
+import Observation
 import Sparkle
-import VigilCore
 import VigilIdentifiers
 
 @MainActor
-final class UpdateController: ObservableObject {
-    @Published var canCheckForUpdates = false
+@Observable
+final class UpdateController {
+    var canCheckForUpdates = false
 
-    private let updaterController: SPUStandardUpdaterController?
-    private let sparkleDelegate: SparkleDelegate?
+    @ObservationIgnored private let updaterController: SPUStandardUpdaterController?
+    @ObservationIgnored private let sparkleDelegate: SparkleDelegate?
+    @ObservationIgnored private var observation: NSKeyValueObservation?
 
     init() {
         guard Self.configurationIsPresent else {
@@ -26,9 +27,17 @@ final class UpdateController: ObservableObject {
         )
         sparkleDelegate = delegate
         updaterController = controller
-        controller.updater.publisher(for: \.canCheckForUpdates)
-            .receive(on: RunLoop.main)
-            .assign(to: &$canCheckForUpdates)
+        canCheckForUpdates = controller.updater.canCheckForUpdates
+        observation = controller.updater.observe(\.canCheckForUpdates, options: [.new]) { [weak self] _, change in
+            guard let canCheck = change.newValue else { return }
+            Task { @MainActor [weak self] in
+                self?.canCheckForUpdates = canCheck
+            }
+        }
+    }
+
+    isolated deinit {
+        observation?.invalidate()
     }
 
     var isConfigured: Bool {
