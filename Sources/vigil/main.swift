@@ -82,10 +82,10 @@ func dispatch(_ arguments: [String]) -> ExitCode {
             Status.printHuman(report, verbose: true)
 
         case "lid-awake":
-            try runLidAwake(Array(arguments.dropFirst()))
+            try runFeature(.lidAwake, Array(arguments.dropFirst()))
 
         case "caffeinate":
-            try runCaffeinate(Array(arguments.dropFirst()))
+            try runFeature(.caffeinate, Array(arguments.dropFirst()))
 
         case "hold":
             try runHold(Array(arguments.dropFirst()))
@@ -117,7 +117,7 @@ func dispatch(_ arguments: [String]) -> ExitCode {
 
 // MARK: - Feature subcommand handlers
 
-func runLidAwake(_ arguments: [String]) throws {
+func runFeature(_ feature: Feature, _ arguments: [String]) throws {
     let verb = firstNonFlag(arguments) ?? "status"
     let rest = arguments.filter { $0 != verb }
     let duration = parseDuration(rest)
@@ -127,20 +127,42 @@ func runLidAwake(_ arguments: [String]) throws {
 
     switch verb {
     case "on":
-        try LidAwakeController.enable(
-            duration: duration,
-            forceBattery: forceBattery,
-            batteryFloorPercent: batteryFloor,
-            isRearm: isRearm
-        )
+        switch feature {
+        case .lidAwake:
+            try LidAwakeController.enable(
+                duration: duration,
+                forceBattery: forceBattery,
+                batteryFloorPercent: batteryFloor,
+                isRearm: isRearm
+            )
+        case .caffeinate:
+            try CaffeinateController.enable(
+                duration: duration,
+                forceBattery: forceBattery,
+                batteryFloorPercent: batteryFloor,
+                isRearm: isRearm
+            )
+        }
     case "off":
-        try LidAwakeController.disable()
+        switch feature {
+        case .lidAwake:   try LidAwakeController.disable()
+        case .caffeinate: try CaffeinateController.disable()
+        }
     case "toggle":
-        try LidAwakeController.toggle(
-            duration: duration,
-            forceBattery: forceBattery,
-            batteryFloorPercent: batteryFloor
-        )
+        switch feature {
+        case .lidAwake:
+            try LidAwakeController.toggle(
+                duration: duration,
+                forceBattery: forceBattery,
+                batteryFloorPercent: batteryFloor
+            )
+        case .caffeinate:
+            try CaffeinateController.toggle(
+                duration: duration,
+                forceBattery: forceBattery,
+                batteryFloorPercent: batteryFloor
+            )
+        }
     case "status":
         let report = Status.build()
         if rest.contains("--json") {
@@ -149,43 +171,7 @@ func runLidAwake(_ arguments: [String]) throws {
             Status.printHuman(report, verbose: false)
         }
     default:
-        throw RuntimeError.unknownCommand("lid-awake \(verb)")
-    }
-}
-
-func runCaffeinate(_ arguments: [String]) throws {
-    let verb = firstNonFlag(arguments) ?? "status"
-    let rest = arguments.filter { $0 != verb }
-    let duration = parseDuration(rest)
-    let forceBattery = rest.contains("--force-battery")
-    let batteryFloor = try parseBatteryFloor(rest)
-    let isRearm = rest.contains("--rearm")
-
-    switch verb {
-    case "on":
-        try CaffeinateController.enable(
-            duration: duration,
-            forceBattery: forceBattery,
-            batteryFloorPercent: batteryFloor,
-            isRearm: isRearm
-        )
-    case "off":
-        try CaffeinateController.disable()
-    case "toggle":
-        try CaffeinateController.toggle(
-            duration: duration,
-            forceBattery: forceBattery,
-            batteryFloorPercent: batteryFloor
-        )
-    case "status":
-        let report = Status.build()
-        if rest.contains("--json") {
-            Status.printJSON(report)
-        } else {
-            Status.printHuman(report, verbose: false)
-        }
-    default:
-        throw RuntimeError.unknownCommand("caffeinate \(verb)")
+        throw RuntimeError.unknownCommand("\(feature.rawValue) \(verb)")
     }
 }
 

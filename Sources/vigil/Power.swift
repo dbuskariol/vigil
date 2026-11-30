@@ -221,13 +221,23 @@ enum DisplayBrightness {
     }
 }
 
+private enum DynamicSymbols {
+    static func load<T>(framework path: String, symbol: String) -> T? {
+        guard let handle = dlopen(path, RTLD_NOW),
+              let pointer = dlsym(handle, symbol) else {
+            return nil
+        }
+        return unsafeBitCast(pointer, to: T.self)
+    }
+}
+
 enum CoreDisplayBrightness {
     typealias GetFunction = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Double>) -> Int32
     typealias SetFunction = @convention(c) (CGDirectDisplayID, Double) -> Int32
 
-    private static let framework = dlopen("/System/Library/PrivateFrameworks/CoreDisplay.framework/CoreDisplay", RTLD_NOW)
-    private static let getFunction: GetFunction? = load("CoreDisplay_Display_GetUserBrightness")
-    private static let setFunction: SetFunction? = load("CoreDisplay_Display_SetUserBrightness")
+    private static let path = "/System/Library/PrivateFrameworks/CoreDisplay.framework/CoreDisplay"
+    private static let getFunction: GetFunction? = DynamicSymbols.load(framework: path, symbol: "CoreDisplay_Display_GetUserBrightness")
+    private static let setFunction: SetFunction? = DynamicSymbols.load(framework: path, symbol: "CoreDisplay_Display_SetUserBrightness")
 
     static func get(displayID: CGDirectDisplayID) -> Float? {
         guard let getFunction else { return nil }
@@ -241,20 +251,15 @@ enum CoreDisplayBrightness {
         let clamped = Double(min(1.0, max(0.0, brightness)))
         return setFunction(displayID, clamped) == 0
     }
-
-    private static func load<T>(_ symbol: String) -> T? {
-        guard let framework, let pointer = dlsym(framework, symbol) else { return nil }
-        return unsafeBitCast(pointer, to: T.self)
-    }
 }
 
 enum DisplayServicesBrightness {
     typealias GetFunction = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
     typealias SetFunction = @convention(c) (CGDirectDisplayID, Float) -> Int32
 
-    private static let framework = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW)
-    private static let getFunction: GetFunction? = load("DisplayServicesGetBrightness")
-    private static let setFunction: SetFunction? = load("DisplayServicesSetBrightness")
+    private static let path = "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices"
+    private static let getFunction: GetFunction? = DynamicSymbols.load(framework: path, symbol: "DisplayServicesGetBrightness")
+    private static let setFunction: SetFunction? = DynamicSymbols.load(framework: path, symbol: "DisplayServicesSetBrightness")
 
     static func get(displayID: CGDirectDisplayID) -> Float? {
         guard let getFunction else { return nil }
@@ -267,11 +272,6 @@ enum DisplayServicesBrightness {
         guard let setFunction else { return false }
         let clamped = min(1.0, max(0.0, brightness))
         return setFunction(displayID, clamped) == 0
-    }
-
-    private static func load<T>(_ symbol: String) -> T? {
-        guard let framework, let pointer = dlsym(framework, symbol) else { return nil }
-        return unsafeBitCast(pointer, to: T.self)
     }
 }
 

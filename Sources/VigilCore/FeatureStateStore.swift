@@ -6,55 +6,71 @@ import Foundation
 /// (`Paths.sentinelFile(for:)`); see the note on `Paths.sentinelFile` for
 /// why. Sessions are written atomically with ISO-8601 dates and sorted keys
 /// so they diff cleanly in source-control-style inspection.
-public final class FeatureStateStore {
+public struct FeatureStateStore: Sendable {
     public static let shared = FeatureStateStore()
 
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
+    private let baseDirectory: URL?
 
-    public init() {
-        let enc = JSONEncoder()
-        enc.dateEncodingStrategy = .iso8601
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        self.encoder = enc
+    /// Creates a store backed by `Paths.appSupportDirectory` when
+    /// `baseDirectory` is `nil`, or a custom directory (useful in tests).
+    public init(baseDirectory: URL? = nil) {
+        self.baseDirectory = baseDirectory
+    }
 
-        let dec = JSONDecoder()
-        dec.dateDecodingStrategy = .iso8601
-        self.decoder = dec
+    private func sessionURL(for feature: Feature) -> URL {
+        if let baseDirectory {
+            return baseDirectory.appendingPathComponent("state-\(feature.rawValue).json")
+        }
+        return Paths.sessionFile(for: feature)
+    }
+
+    private func sentinelURL(for feature: Feature) -> URL {
+        if let baseDirectory {
+            return baseDirectory.appendingPathComponent("sentinel-\(feature.rawValue)")
+        }
+        return Paths.sentinelFile(for: feature)
+    }
+
+    private func ensureDirectoryExists() throws {
+        if let baseDirectory {
+            try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        } else {
+            try Paths.ensureAppSupportDirectoryExists()
+        }
     }
 
     public func read(_ feature: Feature) -> FeatureSession? {
-        let url = Paths.sessionFile(for: feature)
+        let url = sessionURL(for: feature)
         guard FileManager.default.fileExists(atPath: url.path),
               let data = try? Data(contentsOf: url) else {
             return nil
         }
-        return try? decoder.decode(FeatureSession.self, from: data)
+        return try? JSONCoding.iso8601Decoder().decode(FeatureSession.self, from: data)
     }
 
     public func write(_ session: FeatureSession) throws {
-        try Paths.ensureAppSupportDirectoryExists()
-        let data = try encoder.encode(session)
-        try data.write(to: Paths.sessionFile(for: session.feature), options: .atomic)
+        try ensureDirectoryExists()
+        let data = try JSONCoding.iso8601Encoder().encode(session)
+        try data.write(to: sessionURL(for: session.feature), options: .atomic)
     }
 
     public func clear(_ feature: Feature) {
-        try? FileManager.default.removeItem(at: Paths.sessionFile(for: feature))
+        try? FileManager.default.removeItem(at: sessionURL(for: feature))
     }
 
     public func touchSentinel(for feature: Feature) throws {
-        try Paths.ensureAppSupportDirectoryExists()
-        let url = Paths.sentinelFile(for: feature)
+        try ensureDirectoryExists()
+        let url = sentinelURL(for: feature)
         if !FileManager.default.fileExists(atPath: url.path) {
             try Data().write(to: url, options: .atomic)
         }
     }
 
     public func removeSentinel(for feature: Feature) {
-        try? FileManager.default.removeItem(at: Paths.sentinelFile(for: feature))
+        try? FileManager.default.removeItem(at: sentinelURL(for: feature))
     }
 
     public func sentinelExists(for feature: Feature) -> Bool {
-        FileManager.default.fileExists(atPath: Paths.sentinelFile(for: feature).path)
+        FileManager.default.fileExists(atPath: sentinelURL(for: feature).path)
     }
 }

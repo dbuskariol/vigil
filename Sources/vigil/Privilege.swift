@@ -6,8 +6,8 @@ import VigilIdentifiers
 ///
 /// The sudoers allowlist surface is intentionally narrow and gated on a
 /// single set of verbs (see `VigilIdentifiers.sudoersVerbs`); the in-binary
-/// `argumentsAreAllowedPMSetBatch` adds a second layer of validation on
-/// the pmset arguments themselves. Caffeinate uses none of this surface.
+/// `PMSetAllowlist.isAllowed` adds a second layer of validation on the pmset
+/// arguments themselves. Caffeinate uses none of this surface.
 enum Privilege {
     static let approvedHelperFlag = "--approved-helper"
     static let adminPromptFlag = "--admin-prompt"
@@ -29,7 +29,7 @@ enum Privilege {
             }
         } else if useAdminPrompt {
             let script = (["set -e"] + commands.map { arguments in
-                Utility.shellQuote("/usr/bin/pmset") + " " + arguments.map(Utility.shellQuote).joined(separator: " ")
+                ShellQuoting.shellQuote("/usr/bin/pmset") + " " + arguments.map(ShellQuoting.shellQuote).joined(separator: " ")
             }).joined(separator: "\n")
             try runPrivilegedShellCommand(script)
         } else if useApprovedHelper {
@@ -53,7 +53,7 @@ enum Privilege {
         }
 
         for arguments in commands {
-            guard argumentsAreAllowedPMSetBatch(arguments) else {
+            guard PMSetAllowlist.isAllowed(arguments) else {
                 throw RuntimeError.commandFailed(
                     "privileged-pmset-batch",
                     "Rejected pmset arguments: \(arguments.joined(separator: " "))"
@@ -97,19 +97,7 @@ enum Privilege {
             """)
         }
 
-        let sudoersLine = VigilIdentifiers.sudoersLine(for: NSUserName())
-        let helperPath = VigilIdentifiers.privilegedHelperPath
-        let script = """
-        set -e
-        install -d -o root -g wheel -m 755 /Library/PrivilegedHelperTools
-        install -o root -g wheel -m 755 \(Utility.shellQuote(Utility.currentExecutablePath())) \(Utility.shellQuote(helperPath))
-        umask 022
-        printf '%s\\n' \(Utility.shellQuote(sudoersLine)) > \(Utility.shellQuote(VigilIdentifiers.sudoersPath))
-        chown root:wheel \(Utility.shellQuote(VigilIdentifiers.sudoersPath))
-        chmod 0440 \(Utility.shellQuote(VigilIdentifiers.sudoersPath))
-        /usr/sbin/visudo -cf \(Utility.shellQuote(VigilIdentifiers.sudoersPath))
-        """
-
+        let script = ShellQuoting.helperInstallScript(sourcePath: Utility.currentExecutablePath())
         try runPrivilegedShellCommand(script)
         print("Approved helper: installed")
     }
@@ -123,43 +111,7 @@ enum Privilege {
     }
 
     static func runPrivilegedShellCommand(_ command: String) throws {
-        let script = "do shell script \(Utility.appleScriptString(command)) with administrator privileges"
+        let script = "do shell script \(ShellQuoting.appleScriptString(command)) with administrator privileges"
         _ = try Shell.run("/usr/bin/osascript", ["-e", script])
-    }
-
-    // MARK: - Allowlist (defence-in-depth on top of sudoers verb scoping)
-
-    static func argumentsAreAllowedPMSetBatch(_ arguments: [String]) -> Bool {
-        guard !arguments.isEmpty else { return false }
-        let allowedOptions = Set(["-a", "-b", "-c"])
-        let allowedSettings = Set(["disablesleep", "sleep", "disksleep", "ttyskeepawake", "tcpkeepalive"])
-
-        var index = 0
-        while index < arguments.count {
-            let argument = arguments[index]
-            if allowedOptions.contains(argument) {
-                index += 1
-                continue
-            }
-            guard allowedSettings.contains(argument),
-                  index + 1 < arguments.count,
-                  valueIsAllowed(arguments[index + 1], for: argument) else {
-                return false
-            }
-            index += 2
-        }
-        return true
-    }
-
-    static func valueIsAllowed(_ value: String, for setting: String) -> Bool {
-        guard let integer = Int(value), integer >= 0 else { return false }
-        switch setting {
-        case "disablesleep", "ttyskeepawake", "tcpkeepalive":
-            return integer == 0 || integer == 1
-        case "sleep", "disksleep":
-            return integer <= 86400
-        default:
-            return false
-        }
     }
 }

@@ -126,6 +126,7 @@ enum Status {
     }
 
     static func printHuman(_ report: StatusReport, verbose: Bool) {
+        let iso = ISO8601DateFormatter()
         print("Vigil \(report.version)")
         print("")
         print("Power:")
@@ -139,10 +140,10 @@ enum Status {
             print("  Active: \(Utility.formatBool(snapshot.active))")
             print("  Agent running: \(Utility.formatBool(snapshot.agentRunning))")
             if let session = snapshot.session {
-                print("  Enabled since: \(ISO8601DateFormatter().string(from: session.enabledAt))")
+                print("  Enabled since: \(iso.string(from: session.enabledAt))")
                 print("  Duration: \(session.duration.displayName)")
                 if let expiresAt = session.expiresAt {
-                    print("  Expires at: \(ISO8601DateFormatter().string(from: expiresAt))")
+                    print("  Expires at: \(iso.string(from: expiresAt))")
                     if let remaining = session.remainingSeconds() {
                         print("  Remaining: \(remaining) seconds")
                     }
@@ -159,7 +160,7 @@ enum Status {
                     print("  Last lid closed seconds: \(last)")
                 }
                 if let since = lid.currentClosedSince {
-                    print("  Current lid closed since: \(ISO8601DateFormatter().string(from: since))")
+                    print("  Current lid closed since: \(iso.string(from: since))")
                 }
             }
             let s = snapshot.stats
@@ -173,7 +174,7 @@ enum Status {
                 }
                 print("  Longest session: \(DurationFormat.compact(seconds: live.longestSessionSeconds))")
                 if let last = s.lastEnabledAt {
-                    print("  Last enabled: \(ISO8601DateFormatter().string(from: last))")
+                    print("  Last enabled: \(iso.string(from: last))")
                 }
                 if let reason = s.lastEndReason {
                     print("  Last end reason: \(Self.formatEndReason(reason))")

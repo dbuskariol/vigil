@@ -1,21 +1,19 @@
 import AppKit
-import Combine
 import Foundation
+import Observation
 import ServiceManagement
-import SwiftUI
 import UserNotifications
 import VigilCore
 import VigilIdentifiers
 
 /// Wraps `SMAppService.mainApp` for the Open-at-Login toggle.
 ///
-/// Hard-guards `setEnabled(true)` on the bundle being at `/Applications/
-/// Vigil.app` and not translocated — `register()` records the current
-/// bundle URL with launchd, so calling it from anywhere else would bake a
-/// path that disappears on next reboot.
+/// Hard-guards `setEnabled(true)` on the bundle being installed at
+/// `/Applications/Vigil.app` and not translocated.
 @MainActor
-final class LoginItemController: ObservableObject {
-    @Published private(set) var status: SMAppService.Status = .notRegistered
+@Observable
+final class LoginItemController {
+    private(set) var status: SMAppService.Status = .notRegistered
 
     init() { refresh() }
 
@@ -32,8 +30,7 @@ final class LoginItemController: ObservableObject {
     }
 
     var canRegisterFromHere: Bool {
-        !VigilIdentifiers.isTranslocated
-            && Bundle.main.bundlePath == "/Applications/Vigil.app"
+        AppLocation.isInstalledInApplications
     }
 
     func refresh() {
@@ -42,7 +39,6 @@ final class LoginItemController: ObservableObject {
 
     enum SetEnabledResult { case ok, requiresMove, requiresApproval, failed(Error) }
 
-    /// Toggle and return what happened so the UI can react.
     @discardableResult
     func setEnabled(_ enabled: Bool) -> SetEnabledResult {
         if enabled && !canRegisterFromHere {
@@ -67,28 +63,31 @@ final class LoginItemController: ObservableObject {
     }
 }
 
-/// Post-hoc, heuristic detection of "App Management permission likely
-/// missing." There is no public macOS query API for this permission; we
-/// can only observe Sparkle's install-time failures and classify the ones
-/// that look like local permission denials.
-///
-/// False positives are possible (e.g. disk full → EPERM on install gets
-/// flagged as App Management). The onboarding screen copy reflects this
-/// uncertainty.
+/// Post-hoc, heuristic detection of "App Management permission likely missing."
+/// Observes Sparkle's install-time POSIX EPERM/EACCES failures over a 30-day window.
 @MainActor
-final class SparkleUpdatePermissionTracker: ObservableObject {
-
+@Observable
+final class SparkleUpdatePermissionTracker {
     static let shared = SparkleUpdatePermissionTracker()
 
-    @AppStorage("sparkle.lastFailureKind") private var lastFailureKind: String = ""
-    @AppStorage("sparkle.lastFailureAt") private var lastFailureAtRaw: Double = 0
+    private enum Keys {
+        static let lastFailureKind = "sparkle.lastFailureKind"
+        static let lastFailureAt = "sparkle.lastFailureAt"
+    }
 
-    /// Flag as missing only when:
-    ///   - the most recent Sparkle failure was classified as a local
-    ///     permission denial (EPERM/EACCES walking the NSError chain), AND
-    ///   - it happened within the last 30 days (stale failures don't
-    ///     count — if the user has run multiple updates since then
-    ///     without re-failing, the permission must have been granted).
+    private var lastFailureKind: String {
+        didSet { UserDefaults.standard.set(lastFailureKind, forKey: Keys.lastFailureKind) }
+    }
+
+    private var lastFailureAtRaw: Double {
+        didSet { UserDefaults.standard.set(lastFailureAtRaw, forKey: Keys.lastFailureAt) }
+    }
+
+    private init() {
+        self.lastFailureKind = UserDefaults.standard.string(forKey: Keys.lastFailureKind) ?? ""
+        self.lastFailureAtRaw = UserDefaults.standard.double(forKey: Keys.lastFailureAt)
+    }
+
     var appManagementLikelyMissing: Bool {
         guard lastFailureKind == FailureKind.installPermissionDenied.rawValue else {
             return false
@@ -98,8 +97,7 @@ final class SparkleUpdatePermissionTracker: ObservableObject {
     }
 
     func recordFailure(_ error: Error) {
-        let kind = Self.classify(error as NSError)
-        lastFailureKind = kind.rawValue
+        lastFailureKind = Self.classify(error as NSError).rawValue
         lastFailureAtRaw = Date().timeIntervalSince1970
     }
 
@@ -113,10 +111,6 @@ final class SparkleUpdatePermissionTracker: ObservableObject {
         case other
     }
 
-    /// Walk the underlying NSError chain looking for POSIX EPERM/EACCES —
-    /// the most reliable signal across Sparkle versions. Anything else
-    /// (network, signature mismatch, user cancel) is `.other` and never
-    /// promotes to the App Management heuristic.
     private static func classify(_ err: NSError) -> FailureKind {
         var current: NSError? = err
         while let e = current {
@@ -130,42 +124,60 @@ final class SparkleUpdatePermissionTracker: ObservableObject {
     }
 }
 
-/// The observable model of every permission Vigil cares about.
-///
-/// Drives the persistent menu-bar warning dot (only `.missingRequired`
-/// permissions trigger it — `.missingSkipped` are user-deliberate and
-/// must not nag) AND the Setup window's row-by-row state.
+/// Observable model of every permission Vigil tracks.
+/// Drives the menu-bar warning dot (`.missingRequired` only) and the Setup window.
 @MainActor
-final class PermissionState: ObservableObject {
+@Observable
+final class PermissionState {
 
-    enum Value: Equatable { case ok, missingRequired, missingSkipped, unknown }
+    enum Value: Equatable {
+        case ok, missingRequired, missingSkipped, unknown
 
-    @Published var location: Value = .unknown            // /Applications + not translocated — hard required
-    @Published var helperContract: Value = .unknown      // sudoers rule current — hard required
-    @Published var notifications: Value = .unknown
-    @Published var loginItem: Value = .unknown
-    @Published var appManagement: Value = .unknown
+        var accessibilityLabel: String {
+            switch self {
+            case .ok: "Configured"
+            case .missingRequired: "Attention needed"
+            case .missingSkipped: "Skipped"
+            case .unknown: "Checking"
+            }
+        }
+    }
 
-    /// Per-permission "user clicked Skip" persisted flag. Reset when the
-    /// user later toggles the permission on from the Setup window.
-    @AppStorage("permission.notifications.skipped") var notificationsSkipped = false
-    @AppStorage("permission.loginItem.skipped") var loginItemSkipped = false
-    @AppStorage("permission.appManagement.skipped") var appManagementSkipped = false
+    private enum Keys {
+        static let notificationsSkipped = "permission.notifications.skipped"
+        static let loginItemSkipped = "permission.loginItem.skipped"
+        static let appManagementSkipped = "permission.appManagement.skipped"
+    }
 
-    /// Whether the menu-bar dot should be shown. Only `.missingRequired`
-    /// counts — `.missingSkipped` is a user-deliberate state.
+    var location: Value = .unknown
+    var helperContract: Value = .unknown
+    var notifications: Value = .unknown
+    var loginItem: Value = .unknown
+    var appManagement: Value = .unknown
+
+    var notificationsSkipped: Bool {
+        didSet { UserDefaults.standard.set(notificationsSkipped, forKey: Keys.notificationsSkipped) }
+    }
+    var loginItemSkipped: Bool {
+        didSet { UserDefaults.standard.set(loginItemSkipped, forKey: Keys.loginItemSkipped) }
+    }
+    var appManagementSkipped: Bool {
+        didSet { UserDefaults.standard.set(appManagementSkipped, forKey: Keys.appManagementSkipped) }
+    }
+
+    init() {
+        let defaults = UserDefaults.standard
+        self.notificationsSkipped = defaults.bool(forKey: Keys.notificationsSkipped)
+        self.loginItemSkipped = defaults.bool(forKey: Keys.loginItemSkipped)
+        self.appManagementSkipped = defaults.bool(forKey: Keys.appManagementSkipped)
+    }
+
     var hasRequiredMissing: Bool {
         [location, helperContract, notifications, loginItem, appManagement].contains(.missingRequired)
     }
 
     func refresh(loginItemController: LoginItemController) async {
-        location = (!VigilIdentifiers.isTranslocated
-                    && Bundle.main.bundlePath == "/Applications/Vigil.app")
-            ? .ok : .missingRequired
-
-        // helperContract is published from the AppCoordinator's status
-        // refresh; this object reads the latest snapshot via the
-        // coordinator (see `apply(report:)` below).
+        location = AppLocation.isInstalledInApplications ? .ok : .missingRequired
 
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         switch settings.authorizationStatus {
@@ -187,8 +199,6 @@ final class PermissionState: ObservableObject {
             : .ok
     }
 
-    /// Folds the IPC-contract status from a StatusReport into the
-    /// helperContract slot. Called from `AppCoordinator.refresh`.
     func apply(report: StatusReport) {
         let contractOK = report.helper.approved && report.helper.contractMatches
         helperContract = contractOK ? .ok : .missingRequired
@@ -196,17 +206,17 @@ final class PermissionState: ObservableObject {
 
     func markSkipped(_ step: OnboardingStep) {
         switch step {
-        case .notifications: notificationsSkipped = true
-        case .openAtLogin:   loginItemSkipped = true
+        case .notifications:    notificationsSkipped = true
+        case .openAtLogin:      loginItemSkipped = true
         case .allowAutoUpdates: appManagementSkipped = true
-        default: break  // location, approveAdmin: not skippable
+        default: break
         }
     }
 
     func unmarkSkipped(_ step: OnboardingStep) {
         switch step {
-        case .notifications: notificationsSkipped = false
-        case .openAtLogin:   loginItemSkipped = false
+        case .notifications:    notificationsSkipped = false
+        case .openAtLogin:      loginItemSkipped = false
         case .allowAutoUpdates: appManagementSkipped = false
         default: break
         }

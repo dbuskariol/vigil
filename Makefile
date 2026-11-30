@@ -13,7 +13,7 @@
 # Load .env.signing if present (Make syntax — see .env.signing.example).
 -include .env.signing
 
-.PHONY: build icon app release release-bundle notarize staple package-zip package-dmg sign-dmg notarize-dmg staple-dmg appcast \
+.PHONY: build test icon app release release-bundle notarize staple package-zip package-dmg sign-dmg notarize-dmg staple-dmg appcast \
         gh-release gh-publish signing-doctor signing-setup \
         install uninstall status on off doctor verify clean \
         _generate_version _assemble _inject_version _inject_sparkle _trim_sparkle \
@@ -73,6 +73,9 @@ RELEASE_NOTES_HTML := $(DIST_DIR)/releaseNotes-$(VERSION).html
 
 build:
 	swift build -c release
+
+test:
+	swift test
 
 icon:
 	swift Scripts/make_app_icon.swift
