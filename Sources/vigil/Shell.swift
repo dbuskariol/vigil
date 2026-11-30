@@ -65,16 +65,6 @@ enum Utility {
             .replacingOccurrences(of: ">", with: "&gt;")
     }
 
-    static func shellQuote(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
-
-    static func appleScriptString(_ value: String) -> String {
-        "\"" + value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"") + "\""
-    }
-
     static func currentExecutablePath() -> String {
         Bundle.main.executableURL?.path ?? CommandLine.arguments[0]
     }

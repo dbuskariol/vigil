@@ -46,27 +46,20 @@ struct LidTelemetry: Codable {
     var lastClosedSeconds: TimeInterval?
 
     static func load() -> LidTelemetry? {
-        let url = Paths.appSupportDirectory.appendingPathComponent("lid-telemetry.json")
+        let url = Paths.lidTelemetryFile
         guard FileManager.default.fileExists(atPath: url.path),
               let data = try? Data(contentsOf: url) else {
             return nil
         }
-        let dec = JSONDecoder()
-        dec.dateDecodingStrategy = .iso8601
-        return try? dec.decode(LidTelemetry.self, from: data)
+        return try? JSONCoding.iso8601Decoder().decode(LidTelemetry.self, from: data)
     }
 
     func write() throws {
         try Paths.ensureAppSupportDirectoryExists()
-        let url = Paths.appSupportDirectory.appendingPathComponent("lid-telemetry.json")
-        let enc = JSONEncoder()
-        enc.dateEncodingStrategy = .iso8601
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try enc.encode(self).write(to: url, options: .atomic)
+        try JSONCoding.iso8601Encoder().encode(self).write(to: Paths.lidTelemetryFile, options: .atomic)
     }
 
     static func remove() {
-        let url = Paths.appSupportDirectory.appendingPathComponent("lid-telemetry.json")
-        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: Paths.lidTelemetryFile)
     }
 }
