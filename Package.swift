@@ -1,11 +1,11 @@
-// swift-tools-version: 5.10
+// swift-tools-version: 6.2
 
 import PackageDescription
 
 let package = Package(
     name: "Vigil",
     platforms: [
-        .macOS(.v13)
+        .macOS(.v26)
     ],
     products: [
         .executable(name: "vigil", targets: ["vigil"]),
@@ -32,6 +32,10 @@ let package = Package(
                 "VigilIdentifiers",
                 "VigilCore"
             ]
+        ),
+        .testTarget(
+            name: "VigilTests",
+            dependencies: ["VigilIdentifiers", "VigilCore"]
         )
     ]
 )

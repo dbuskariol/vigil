@@ -34,6 +34,10 @@ public enum Paths {
         appSupportDirectory.appendingPathComponent("visual-options.json")
     }
 
+    public static var lidTelemetryFile: URL {
+        appSupportDirectory.appendingPathComponent("lid-telemetry.json")
+    }
+
     // ---- Per-feature session + launchd sentinel -------------------------------
 
     /// Mutable per-feature session record (FeatureSession).

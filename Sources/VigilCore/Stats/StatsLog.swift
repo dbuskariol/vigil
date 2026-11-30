@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Append-only JSONL log of `StatsEvent`s.
 ///
@@ -13,28 +14,22 @@ import Foundation
 /// without cross-process file locking: the CLI's user-disable path and
 /// the agent's signal/expiry paths can both try to emit for the same
 /// session, and only the first one persists.
-public final class StatsLog {
+public final class StatsLog: Sendable {
     public static let shared = StatsLog()
 
-    private let queue = DispatchQueue(label: "com.vigil.app.statslog", qos: .utility)
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
+    private let customFileURL: URL?
+    private let lock = Mutex<Void>(())
 
-    public init() {
-        let enc = JSONEncoder()
-        enc.dateEncodingStrategy = .iso8601
-        // No `.prettyPrinted`: each event must fit on a single line so the
-        // log is line-recoverable after partial writes.
-        enc.outputFormatting = [.sortedKeys]
-        self.encoder = enc
+    public init(fileURL: URL? = nil) {
+        self.customFileURL = fileURL
+    }
 
-        let dec = JSONDecoder()
-        dec.dateDecodingStrategy = .iso8601
-        self.decoder = dec
+    private var fileURL: URL {
+        customFileURL ?? Paths.statsLogFile
     }
 
     public func append(_ event: StatsEvent) {
-        queue.sync { [self] in
+        lock.withLock { _ in
             if case .sessionEnded(let payload) = event,
                readAllUnsafe().contains(where: { existing in
                    if case .sessionEnded(let p) = existing { return p.sessionID == payload.sessionID }
@@ -47,47 +42,53 @@ public final class StatsLog {
     }
 
     public func readAll() -> [StatsEvent] {
-        queue.sync { readAllUnsafe() }
+        lock.withLock { _ in readAllUnsafe() }
     }
 
     public func reset() {
-        queue.sync {
-            try? FileManager.default.removeItem(at: Paths.statsLogFile)
+        lock.withLock { _ in
+            try? FileManager.default.removeItem(at: fileURL)
         }
     }
 
-    // MARK: - Queue-confined internals
+    // MARK: - Lock-confined internals
 
     private func appendUnsafe(_ event: StatsEvent) {
-        guard let data = try? encoder.encode(event) else {
+        // No `.prettyPrinted`: each event must fit on a single line so the
+        // log is line-recoverable after partial writes.
+        guard let data = try? JSONCoding.iso8601Encoder(prettyPrinted: false).encode(event) else {
             fputs("StatsLog: failed to encode event\n", stderr)
             return
         }
         var line = data
         line.append(0x0A) // \n
 
-        let url = Paths.statsLogFile
+        let url = fileURL
         do {
-            try Paths.ensureAppSupportDirectoryExists()
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
             if !FileManager.default.fileExists(atPath: url.path) {
                 try Data().write(to: url, options: .atomic)
             }
             let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
             try handle.seekToEnd()
             try handle.write(contentsOf: line)
             try handle.synchronize()
-            try handle.close()
         } catch {
             fputs("StatsLog: append failed: \(error)\n", stderr)
         }
     }
 
     private func readAllUnsafe() -> [StatsEvent] {
-        let url = Paths.statsLogFile
+        let url = fileURL
         guard FileManager.default.fileExists(atPath: url.path),
               let data = try? Data(contentsOf: url) else {
             return []
         }
+        let decoder = JSONCoding.iso8601Decoder()
         return data
             .split(separator: 0x0A, omittingEmptySubsequences: true)
             .compactMap { try? decoder.decode(StatsEvent.self, from: Data($0)) }

@@ -273,16 +273,6 @@ public struct StatusReport: Codable, Sendable {
 }
 
 extension StatusReport {
-    public static var encoder: JSONEncoder {
-        let enc = JSONEncoder()
-        enc.dateEncodingStrategy = .iso8601
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return enc
-    }
-
-    public static var decoder: JSONDecoder {
-        let dec = JSONDecoder()
-        dec.dateDecodingStrategy = .iso8601
-        return dec
-    }
+    public static var encoder: JSONEncoder { JSONCoding.iso8601Encoder() }
+    public static var decoder: JSONDecoder { JSONCoding.iso8601Decoder() }
 }
