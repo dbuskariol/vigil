@@ -30,6 +30,8 @@
     <true/>
     <key>SUFeedURL</key>
     <string>https://github.com/dbuskariol/vigil/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>suF6z7bxWAC4AnriIBTAIRgZ91Z4rCwlcMBYIe0BVRA=</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
     <key>SUScheduledCheckInterval</key>
