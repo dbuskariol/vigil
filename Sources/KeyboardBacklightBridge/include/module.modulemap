@@ -1,0 +1,4 @@
+module KeyboardBacklightBridge {
+    header "KeyboardBacklightBridge.h"
+    export *
+}

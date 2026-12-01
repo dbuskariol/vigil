@@ -1,0 +1,138 @@
+name: Vigil
+options:
+  bundleIdPrefix: com.vigil
+  deploymentTarget:
+    macOS: "26.0"
+  xcodeVersion: "26.0"
+  minimumXcodeGenVersion: "2.38.0"
+
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.9.2
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    MARKETING_VERSION: "0.2.2"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+  configs:
+    Debug:
+      ENABLE_TESTABILITY: YES
+
+targets:
+  VigilIdentifiers:
+    type: library.static
+    platform: macOS
+    sources:
+      - Sources/VigilIdentifiers
+    settings:
+      base:
+        SKIP_INSTALL: YES
+
+  VigilCore:
+    type: library.static
+    platform: macOS
+    sources:
+      - Sources/VigilCore
+    dependencies:
+      - target: VigilIdentifiers
+    settings:
+      base:
+        SKIP_INSTALL: YES
+
+  KeyboardBacklightBridge:
+    type: library.static
+    platform: macOS
+    sources:
+      - Sources/KeyboardBacklightBridge
+    settings:
+      base:
+        SKIP_INSTALL: YES
+        DEFINES_MODULE: YES
+        MODULEMAP_FILE: Sources/KeyboardBacklightBridge/include/module.modulemap
+        HEADER_SEARCH_PATHS:
+          - "$(inherited)"
+          - "$(SRCROOT)/Sources/KeyboardBacklightBridge/include"
+
+  VigilCLI:
+    type: tool
+    platform: macOS
+    sources:
+      - Sources/vigil
+    dependencies:
+      - target: VigilIdentifiers
+      - target: VigilCore
+      - target: KeyboardBacklightBridge
+    settings:
+      base:
+        PRODUCT_NAME: vigil
+        PRODUCT_MODULE_NAME: VigilCLI
+        CODE_SIGN_ENTITLEMENTS: App/Helper.entitlements
+        SKIP_INSTALL: YES
+        ENABLE_HARDENED_RUNTIME: YES
+
+  Vigil:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/VigilMenuBar
+    dependencies:
+      - package: Sparkle
+      - target: VigilIdentifiers
+      - target: VigilCore
+      - target: VigilCLI
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: Vigil
+        PRODUCT_BUNDLE_IDENTIFIER: com.vigil.app
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/Vigil.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+    postCompileScripts:
+      - name: Generate and Bundle AppIcon
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          cd "$SRCROOT"
+          if [ ! -f "App/AppIcon.icns" ]; then
+            swift Scripts/make_app_icon.swift
+          fi
+          mkdir -p "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+          cp "App/AppIcon.icns" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/AppIcon.icns"
+      - name: Embed vigil CLI in Resources
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          mkdir -p "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
+          ditto "$BUILT_PRODUCTS_DIR/vigil" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/vigil"
+
+  VigilTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests/VigilTests
+    dependencies:
+      - target: VigilIdentifiers
+      - target: VigilCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.vigil.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  Vigil:
+    build:
+      targets:
+        Vigil: all
+        VigilCLI: all
+        VigilTests: [test]
+    test:
+      targets:
+        - VigilTests
