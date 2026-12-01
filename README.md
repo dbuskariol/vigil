@@ -87,17 +87,18 @@ Full design rationale lives in [`docs/0.2.0-design.md`](docs/0.2.0-design.md) (f
 
 ## Build from source
 
+Requires Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
 ```sh
-make app                # ad-hoc signed local build
-open dist/Vigil.app
+make build              # Debug build for host arch
+make run                # Build and open the Debug Vigil.app
+make test               # Run unit tests (no signing required)
+make verify             # Tests + git diff --check + unsigned universal Release build
 
-swift build -c release  # CLI only
-.build/release/vigil status
-
-sudo make install       # install the CLI to /usr/local/bin/vigil
+sudo make install       # Build and install the standalone CLI to /usr/local/bin/vigil
 ```
 
-Release builds (Developer ID + hardened runtime + notarization + Sparkle keys) are maintainer-only; see [`RELEASING.md`](RELEASING.md).
+Signed, notarized releases are built and published automatically via GitHub Actions (`dbuskariol/macos-release-kit`); see [`RELEASING.md`](RELEASING.md).
 
 ## License
 

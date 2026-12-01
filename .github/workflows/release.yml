@@ -1,0 +1,22 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    uses: dbuskariol/macos-release-kit/.github/workflows/release-macos.yml@main
+    with:
+      app-name: Vigil
+      scheme: Vigil
+      bundle-id: com.vigil.app
+    secrets: inherit

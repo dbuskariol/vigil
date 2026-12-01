@@ -41,21 +41,20 @@ Treat these as non-negotiable product invariants:
 
 ## Verification
 
-Run the test suite and both Debug and Release builds before finishing:
+Run the unified verification target (XcodeGen + Debug unit tests + `git diff --check` + `plutil -lint App/Info.plist` + unsigned universal Release build) and SwiftPM tests before finishing:
 
 ```sh
+make verify
 swift test
-swift build -c release
-plutil -lint App/Info.plist
-git diff --check
 ```
 
-For local ad-hoc app bundling:
+For local Debug builds and launching the menu-bar app:
 
 ```sh
-make app
+make build
+make run
 ```
 
 ## Release safety
 
-Do not run `make release`, tag, push, publish GitHub releases, notarize, staple, or touch `.env.signing` / Developer ID / Sparkle signing credentials unless the user explicitly asks.
+Releases are cut via tag-driven GitHub Actions (`dbuskariol/macos-release-kit`). Do not tag, push, publish GitHub releases, notarize, staple, or touch Developer ID / Sparkle signing credentials unless the user explicitly asks.
